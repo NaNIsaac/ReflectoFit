@@ -141,14 +141,16 @@ def lsq(
         return resid(theta)[0]
 
     def jac(theta):
+        # Probes are clipped to the bounds (one-sided at a bound): outside them the model may be unphysical,
+        # e.g. a negative absorptive SLD below a zero lower bound (#18).
         p = theta.size
+        up, down = np.minimum(theta + step, hi), np.maximum(theta - step, lo)
         rows = np.repeat(theta[None], 2 * p, axis=0)
-        h = np.minimum(step, np.minimum(theta - lo, hi - theta).clip(step * 1e-3))
         idx = np.arange(p)
-        rows[idx, idx] += h
-        rows[p + idx, idx] -= h
+        rows[idx, idx] = up
+        rows[p + idx, idx] = down
         r = resid(rows)
-        return ((r[:p] - r[p:]) / (2 * h[:, None])).T
+        return ((r[:p] - r[p:]) / (up - down)[:, None]).T
 
     res = least_squares(
         fun, x0, jac=jac, bounds=(lo, hi), method="trf", x_scale="jac", max_nfev=max_nfev

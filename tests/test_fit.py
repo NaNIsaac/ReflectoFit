@@ -113,3 +113,14 @@ def test_a_parameter_pinned_on_its_bound_is_reported():
     pinned = Model(TRUTH.stack, TRUTH.instrument, TRUTH.free | {"film.thickness": (150, 230)})
     res = lsq(pinned, _data(), loss="poisson", counts_scale=S)
     assert res.at_bound == ["film.thickness"]
+
+
+def test_lsq_jacobian_stays_inside_the_bounds():
+    # A zero absorption bound: a derivative probe below it is a gain medium, which the forward model rejects.
+    stack = Stack([Layer(40 + 0j, 100, 3, "film")], Layer(20 + 0j, roughness=3, name="substrate"))
+    q = np.linspace(0.02, 0.2, 64)
+    model = Model(stack, Instrument(), {"film.isld": (0, 1), "film.thickness": (80, 120)})
+    res = lsq(model, Curve(q, Model(stack).curves(q, np.empty((1, 0)))[0]), loss="log")
+    assert res.success
+    assert res.values["film.isld"] == pytest.approx(0, abs=1e-3)
+    assert res.values["film.thickness"] == pytest.approx(100, abs=0.1)
