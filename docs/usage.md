@@ -74,6 +74,18 @@ r_torch = forward(q, stack, backend="torch")  # differentiable, needs the torch 
 ```
 
 
+### Errors
+
+`lsq` gives each parameter its standard error from the Jacobian at the end of the fit. A parameter that
+ended on a bound is held there: it is listed in `res.at_bound` with no error (NaN), and the errors of the
+others are those of a fit with it fixed at that value. Parameters the data do not separate (two that
+trade against each other exactly, or one with no effect on the curve) are listed in `res.degenerate`
+with no error; the others keep theirs. A direction counts as unconstrained when its singular value in
+the column-normalised Jacobian is under `fit.RCOND` (1e-4) of the largest, and a parameter is degenerate
+when such directions give it more variance than the constrained ones. The other parameters' errors
+include the unconstrained directions' share, so none is the too-small error of a truncated
+pseudo-inverse.
+
 ### Many starts and the number of layers
 
 `reflectofit.search` keeps the best of many starts and compares structures by BIC. One fringe

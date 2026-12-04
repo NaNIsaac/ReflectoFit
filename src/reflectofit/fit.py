@@ -35,8 +35,12 @@ class FitResult:
     """scipy's status: for lsq 0 means the evaluation budget ran out."""
     settings: dict = field(default_factory=dict)
     covariance: NDArray | None = None
+    """Over all free parameters, in their order; NaN in the rows and columns of those in `at_bound` or
+    `degenerate`. See `_covariance`."""
     at_bound: list[str] = field(default_factory=list)
-    """Parameters that ended on a bound; their errors from the Jacobian are not meaningful."""
+    """Parameters that ended on a bound: held there for the errors, which they do not get (NaN)."""
+    degenerate: list[str] = field(default_factory=list)
+    """Parameters the data do not separate (see `_covariance`); no error (NaN)."""
 
     def to_json(self) -> str:
         d = asdict(self) | {
@@ -65,6 +69,55 @@ def _setup(model: Model, curve: Curve, loss: str, counts_scale: float | None, ma
     return q, resid
 
 
+# Singular values of the column-normalised Jacobian below this fraction of the largest count as no
+# constraint (1e-8 in the normal matrix). Two exactly degenerate parameters fitted to different values
+# get different finite-difference steps, which left their pair at 1e-7 on one platform and above 1e-6
+# on another; 1e-4 clears that. A pair correlated at 0.98 (a film's SLD against the 2θ offset) sits
+# near 0.14, so a real but strong correlation keeps its large errors.
+RCOND = 1e-4
+# The SVD's own rounding, as a fraction of the largest singular value: a smaller one is not resolved.
+ROUNDING = 100 * np.finfo(float).eps
+
+
+def _covariance(jac: NDArray, free: NDArray) -> tuple[NDArray, NDArray]:
+    """The covariance (JᵀJ)⁻¹ over the parameters in `free` (a boolean mask), and the mask of those the
+    data do not separate.
+
+    Parameters outside `free` (on a bound) are held where they are: the inverse is over the others'
+    columns only, which conditions on the bound. The columns are normalised and split by SVD, and a
+    parameter's variance is Σ v²/s² over all directions. Directions with a singular value under
+    `RCOND` of the largest are weak: the data hardly constrain them. A parameter whose variance comes
+    more from the weak directions than from the others is degenerate and gets no error (NaN); every
+    other parameter gets its whole variance, the weak directions' share included, so no direction is
+    dropped and the errors are never those of a truncated pseudo-inverse. A singular value under
+    `ROUNDING` of the largest is taken at that floor: below it the SVD cannot tell an exact null from
+    rounding, and the floor still makes any real loading on such a direction dominate.
+    """
+    k = jac.shape[1]
+    cov = np.full((k, k), np.nan)
+    degenerate = np.zeros(k, bool)
+    idx = np.flatnonzero(free)
+    if idx.size == 0:
+        return cov, degenerate
+    j = jac[:, idx]
+    norm = np.linalg.norm(j, axis=0)
+    flat = norm == 0
+    degenerate[idx[flat]] = True
+    idx, j, norm = idx[~flat], j[:, ~flat], norm[~flat]
+    if idx.size == 0:
+        return cov, degenerate
+    _, s, vt = np.linalg.svd(j / norm, full_matrices=False)
+    s = np.maximum(s, ROUNDING * s[0])
+    weak = s < RCOND * s[0]
+    share = vt**2 / s[:, None] ** 2
+    bad = share[weak].sum(axis=0) > share[~weak].sum(axis=0)
+    degenerate[idx[bad]] = True
+    inner = (vt.T / s**2) @ vt / np.outer(norm, norm)
+    good = idx[~bad]
+    cov[np.ix_(good, good)] = inner[np.ix_(~bad, ~bad)]
+    return cov, degenerate
+
+
 def _result(model, theta, r, jac, loss, n, success, message, nfev, method, settings, bounds):
     lo, hi = bounds
     tol = 1e-6 * (hi - lo)
@@ -77,17 +130,13 @@ def _result(model, theta, r, jac, loss, n, success, message, nfev, method, setti
     criteria = metrics.information_criteria(objective, k, n) if likelihood else (np.nan, np.nan)
     cov = None
     errors = dict.fromkeys(model.names, float("nan"))
+    degenerate = []
     if jac is not None and n > k:
-        jtj = jac.T @ jac
-        try:
-            cov = np.linalg.inv(jtj)
-            if not likelihood:
-                cov = cov * objective / (n - k)
-            errors = dict(
-                zip(model.names, np.sqrt(np.clip(np.diag(cov), 0, None)).tolist(), strict=True)
-            )
-        except np.linalg.LinAlgError:
-            cov = None
+        cov, weak = _covariance(jac, ~on_bound)
+        if not likelihood:
+            cov = cov * objective / (n - int(np.sum(~on_bound)))
+        errors = dict(zip(model.names, np.sqrt(np.diag(cov)).tolist(), strict=True))
+        degenerate = [name for name, b in zip(model.names, weak, strict=True) if b]
     return FitResult(
         model=model.with_values(theta),
         values=dict(zip(model.names, theta.tolist(), strict=True)),
@@ -104,6 +153,7 @@ def _result(model, theta, r, jac, loss, n, success, message, nfev, method, setti
         settings=settings,
         covariance=cov,
         at_bound=at_bound,
+        degenerate=degenerate,
     )
 
 
@@ -402,6 +452,8 @@ def mcmc(
     theta0 = start_model.start()
     p = theta0.size
     cov = start.covariance if start is not None else None
+    if cov is not None and not np.all(np.isfinite(cov)):
+        cov = None
     try:
         chol = np.linalg.cholesky(cov) if cov is not None else None
     except np.linalg.LinAlgError:

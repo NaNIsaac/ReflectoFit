@@ -303,8 +303,8 @@ estimate.critical_q(q, y)
 estimate.kiessig_thickness(q, y)  # port of fft_thickness
 ```
 
-`res` carries the parameters, the loss, the deviance, AIC/BIC, the covariance from the Jacobian, the
-stopping reason and the settings; `res.to_json()` and `report.figure(res)` write the outputs.
+`res` carries the parameters, the loss, the deviance, AIC/BIC, the covariance from the Jacobian (parameters
+on a bound held, those the data do not separate named in `degenerate`), the stopping reason and the settings; `res.to_json()` and `report.figure(res)` write the outputs.
 
 ### 3.5 Simulator
 
