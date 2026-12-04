@@ -75,8 +75,8 @@ def _setup(model: Model, curve: Curve, loss: str, counts_scale: float | None, ma
 # on another; 1e-4 clears that. A pair correlated at 0.98 (a film's SLD against the 2θ offset) sits
 # near 0.14, so a real but strong correlation keeps its large errors.
 RCOND = 1e-4
-# A parameter whose unit vector has more than this weight in those weak directions is degenerate.
-DEGENERATE_WEIGHT = 1e-3
+# The SVD's own rounding, as a fraction of the largest singular value: a smaller one is not resolved.
+ROUNDING = 100 * np.finfo(float).eps
 
 
 def _covariance(jac: NDArray, free: NDArray) -> tuple[NDArray, NDArray]:
@@ -84,13 +84,14 @@ def _covariance(jac: NDArray, free: NDArray) -> tuple[NDArray, NDArray]:
     data do not separate.
 
     Parameters outside `free` (on a bound) are held where they are: the inverse is over the others'
-    columns only, which conditions on the bound. No pseudo-inverse over the whole matrix: it gives zero
-    variance along a direction the data do not constrain, so the errors would be too small exactly
-    where the fit is degenerate. Instead the columns are normalised and split by SVD; directions with
-    a singular value under `RCOND` of the largest are weak, a parameter with weight over
-    `DEGENERATE_WEIGHT` in them is degenerate and gets no error, and the others, orthogonal to them,
-    get the variance from the strong directions alone, which for such a parameter is its variance with
-    the degenerate combination held. Entries not computed are NaN.
+    columns only, which conditions on the bound. The columns are normalised and split by SVD, and a
+    parameter's variance is Σ v²/s² over all directions. Directions with a singular value under
+    `RCOND` of the largest are weak: the data hardly constrain them. A parameter whose variance comes
+    more from the weak directions than from the others is degenerate and gets no error (NaN); every
+    other parameter gets its whole variance, the weak directions' share included, so no direction is
+    dropped and the errors are never those of a truncated pseudo-inverse. A singular value under
+    `ROUNDING` of the largest is taken at that floor: below it the SVD cannot tell an exact null from
+    rounding, and the floor still makes any real loading on such a direction dominate.
     """
     k = jac.shape[1]
     cov = np.full((k, k), np.nan)
@@ -106,12 +107,12 @@ def _covariance(jac: NDArray, free: NDArray) -> tuple[NDArray, NDArray]:
     if idx.size == 0:
         return cov, degenerate
     _, s, vt = np.linalg.svd(j / norm, full_matrices=False)
+    s = np.maximum(s, ROUNDING * s[0])
     weak = s < RCOND * s[0]
-    weight = np.sqrt(np.sum(vt[weak] ** 2, axis=0))
-    bad = weight > DEGENERATE_WEIGHT
+    share = vt**2 / s[:, None] ** 2
+    bad = share[weak].sum(axis=0) > share[~weak].sum(axis=0)
     degenerate[idx[bad]] = True
-    v = vt[~weak].T
-    inner = (v / s[~weak] ** 2) @ v.T / np.outer(norm, norm)
+    inner = (vt.T / s**2) @ vt / np.outer(norm, norm)
     good = idx[~bad]
     cov[np.ix_(good, good)] = inner[np.ix_(~bad, ~bad)]
     return cov, degenerate

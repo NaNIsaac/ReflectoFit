@@ -80,9 +80,11 @@ r_torch = forward(q, stack, backend="torch")  # differentiable, needs the torch 
 ended on a bound is held there: it is listed in `res.at_bound` with no error (NaN), and the errors of the
 others are those of a fit with it fixed at that value. Parameters the data do not separate (two that
 trade against each other exactly, or one with no effect on the curve) are listed in `res.degenerate`
-with no error; a parameter independent of them keeps its error. The cut is a singular value of the
-column-normalised Jacobian under `fit.RCOND` (1e-4) of the largest. No pseudo-inverse is used, so an
-unconstrained direction never shows as a small error.
+with no error; the others keep theirs. A direction counts as unconstrained when its singular value in
+the column-normalised Jacobian is under `fit.RCOND` (1e-4) of the largest, and a parameter is degenerate
+when such directions give it more variance than the constrained ones. The other parameters' errors
+include the unconstrained directions' share, so none is the too-small error of a truncated
+pseudo-inverse.
 
 ### Many starts and the number of layers
 

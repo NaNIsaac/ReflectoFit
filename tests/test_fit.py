@@ -5,7 +5,7 @@ import pytest
 from reflectosim import Instrument, Layer, Stack, tth_to_q
 
 from reflectofit.data import Curve
-from reflectofit.fit import _jacobian, _setup, de, lsq, score, trust_bounds
+from reflectofit.fit import _covariance, _jacobian, _setup, de, lsq, score, trust_bounds
 from reflectofit.model import Model, dumps, load
 
 S = 1e8
@@ -203,3 +203,23 @@ def test_parameters_the_data_cannot_separate_are_named_and_get_no_error():
     assert np.isnan(res.errors["a.thickness"]) and np.isnan(res.errors["b.thickness"])
     for k in ("a.roughness", "i0", "log10_background"):
         assert 0 < res.errors[k] < np.inf, k
+
+
+def test_a_small_loading_on_an_exact_null_direction_still_makes_a_parameter_degenerate():
+    # Columns e1, (e1 + 1e-4 e2) / |.|, e2: one exact null direction, with the third parameter at a
+    # loading of about 7e-5 in it. It can move without changing the residuals, so it gets no error.
+    e1, e2 = np.eye(5)[0], np.eye(5)[1]
+    jac = np.column_stack([e1, (e1 + 1e-4 * e2) / np.hypot(1, 1e-4), e2])
+    cov, degenerate = _covariance(jac, np.ones(3, bool))
+    assert degenerate.tolist() == [True, True, True]
+    assert np.isnan(np.diag(cov)).all()
+
+
+def test_a_parameter_outside_the_null_direction_keeps_its_whole_variance():
+    # The same pair, with the third column on an axis of its own: the pair is degenerate, the third
+    # parameter has its variance (1 for a unit column).
+    e1, e2, e3 = np.eye(5)[0], np.eye(5)[1], np.eye(5)[2]
+    jac = np.column_stack([e1, e1 + 1e-12 * e2, e3])
+    cov, degenerate = _covariance(jac, np.ones(3, bool))
+    assert degenerate.tolist() == [True, True, False]
+    assert cov[2, 2] == pytest.approx(1.0)
