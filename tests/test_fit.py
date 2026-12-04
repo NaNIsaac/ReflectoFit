@@ -5,7 +5,7 @@ import pytest
 from reflectosim import Instrument, Layer, Stack, tth_to_q
 
 from reflectofit.data import Curve
-from reflectofit.fit import de, lsq, score, trust_bounds
+from reflectofit.fit import _jacobian, _setup, de, lsq, score, trust_bounds
 from reflectofit.model import Model, dumps, load
 
 S = 1e8
@@ -124,3 +124,44 @@ def test_lsq_jacobian_stays_inside_the_bounds():
     assert res.success
     assert res.values["film.isld"] == pytest.approx(0, abs=1e-3)
     assert res.values["film.thickness"] == pytest.approx(100, abs=0.1)
+
+
+def _jacobian_case(**theta_at):
+    model = _start(**{"film.thickness": 252})
+    _, resid = _setup(model, Curve(Q, TRUTH.curves(Q, TRUTH.start())[0]), "log", None, None)
+    lo, hi = model.bounds
+    theta = model.start()
+    for k, v in theta_at.items():
+        theta[model.names.index(k)] = v(lo[model.names.index(k)])
+    return resid, theta, lo, hi, 1e-6 * (hi - lo)
+
+
+def test_jacobian_with_room_on_both_sides_is_the_central_difference_of_before():
+    # The scheme before #18 for every parameter with room on both sides, including one closer to
+    # its bound than the step (a shrunk central step): the result must be identical.
+    resid, theta, lo, hi, step = _jacobian_case(**{"film.roughness": lambda lo: lo + 0.5e-6})
+    p = theta.size
+    h = np.minimum(step, np.minimum(theta - lo, hi - theta).clip(step * 1e-3))
+    rows = np.repeat(theta[None], 2 * p, axis=0)
+    rows[np.arange(p), np.arange(p)] += h
+    rows[p + np.arange(p), np.arange(p)] -= h
+    r = resid(rows)
+    expected = ((r[:p] - r[p:]) / (2 * h[:, None])).T
+    np.testing.assert_array_equal(_jacobian(resid, theta, lo, hi, step), expected)
+
+
+def test_jacobian_on_a_bound_is_one_sided_into_the_interior():
+    resid, theta, lo, hi, step = _jacobian_case(**{"film.roughness": lambda lo: lo})
+    seen = []
+
+    def spy(rows):
+        seen.append(rows.copy())
+        return resid(rows)
+
+    jac = _jacobian(spy, theta, lo, hi, step)
+    assert (seen[0] >= lo).all() and (seen[0] <= hi).all()
+    k = 1
+    up = theta.copy()
+    up[k] += step[k]
+    expected = (resid(up[None])[0] - resid(theta[None])[0]) / step[k]
+    np.testing.assert_allclose(jac[:, k], expected, rtol=1e-9)
