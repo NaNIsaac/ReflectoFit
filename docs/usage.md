@@ -73,3 +73,32 @@ r = forward(q, stack, Instrument(sigma_q=5e-4, background=3e-8))
 r_torch = forward(q, stack, backend="torch")  # differentiable, needs the torch extra
 ```
 
+
+### Many starts and the number of layers
+
+`reflectofit.search` keeps the best of many starts and compares structures by BIC. One fringe
+order in thickness is 2 pi / (d q_span) relative, and a start more than half an order off ends an
+order away, so `thickness_starts` gives each guess halved and doubled, a fixed grid, and for films
+of 200 Å or more starts within 10 % of each guess, every min(2 %, pi / (d q_span)) when you pass
+the curve's q range as `q_span`, every 2 % without. `layer_count` fits every candidate from its
+starts and keeps the lowest BIC: the fit's own with the `poisson` or `chi2` loss, the Gaussian BIC
+of the residuals with `log` or `raw`.
+
+```python
+from reflectofit.search import layer_count, thickness_starts
+
+starts = thickness_starts([kiessig_estimate], q_span=curve.q.max() - curve.q.min())
+choice = layer_count(
+    {"film": [film_model(d) for d in starts], "film/cap": [capped_model(d) for d in starts]},
+    curve,
+    loss="poisson",
+    counts_scale=1e8,
+)
+print(choice.best, choice.margin(), choice.result.values)
+```
+
+`film_model` and `capped_model` are your own functions that return a `Model` for a start
+thickness. `margin()` is how much lower the chosen BIC is than the next one: under 2 the data
+hardly prefer it, over 10 strongly. On a measured curve the residuals are mostly model error and
+correlated, so the BIC overstates the case for an added layer: there a margin over 10 is
+necessary, not sufficient.
