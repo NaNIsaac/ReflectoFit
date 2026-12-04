@@ -165,3 +165,41 @@ def test_jacobian_on_a_bound_is_one_sided_into_the_interior():
     up[k] += step[k]
     expected = (resid(up[None])[0] - resid(theta[None])[0]) / step[k]
     np.testing.assert_allclose(jac[:, k], expected, rtol=1e-9)
+
+
+def test_a_parameter_left_on_its_bound_is_held_there_for_the_errors_of_the_others():
+    # No footprint in the data: a free beam goes to its smallest width, which still clips the lowest
+    # angles a little, so it ends on that bound. The other errors are then those of a fit with the beam
+    # fixed there.
+    inst = Instrument(i0=1.0, background=1e-7, sigma_q=5e-4, sample_length=20.0, beam_sigma=0.05)
+    with_beam = Model(TRUTH.stack, inst, TRUTH.free | {"beam_sigma": (4e-3, 0.5)})
+    res = lsq(with_beam, _data(), loss="poisson", counts_scale=S)
+    assert res.at_bound == ["beam_sigma"] and res.degenerate == []
+    assert np.isnan(res.errors["beam_sigma"])
+    fixed = Model(res.model.stack, res.model.instrument, TRUTH.free)
+    ref = lsq(fixed, _data(), loss="poisson", counts_scale=S)
+    for k in TRUTH.free:
+        assert res.errors[k] == pytest.approx(ref.errors[k], rel=1e-2), k
+
+
+def test_parameters_the_data_cannot_separate_are_named_and_get_no_error():
+    # Two layers of one material: only their total thickness is seen.
+    film = 45 + 1.5j
+    stack = Stack(
+        [Layer(film, 120, 6, "a"), Layer(film, 120, 3, "b")],
+        Layer(20.07 + 0.46j, roughness=3, name="substrate"),
+    )
+    free = {
+        "a.thickness": (60, 180),
+        "b.thickness": (60, 180),
+        "a.roughness": (1, 15),
+        "i0": (0.5, 2.0),
+        "log10_background": (-10, -6),
+    }
+    model = Model(stack, TRUTH.instrument, free)
+    counts = np.random.default_rng(3).poisson(S * model.curves(Q, model.start())[0]).astype(float)
+    res = lsq(model, Curve(Q, counts), loss="poisson", counts_scale=S)
+    assert res.degenerate == ["a.thickness", "b.thickness"] and res.at_bound == []
+    assert np.isnan(res.errors["a.thickness"]) and np.isnan(res.errors["b.thickness"])
+    for k in ("a.roughness", "i0", "log10_background"):
+        assert 0 < res.errors[k] < np.inf, k
