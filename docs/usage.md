@@ -73,3 +73,28 @@ r = forward(q, stack, Instrument(sigma_q=5e-4, background=3e-8))
 r_torch = forward(q, stack, backend="torch")  # differentiable, needs the torch extra
 ```
 
+
+### Many starts and the number of layers
+
+`reflectofit.search` keeps the best of many starts and compares structures by BIC. A thickness
+start more than about one fringe order off ends a whole order away, so `thickness_starts` gives
+each guess halved and doubled, a fixed grid, and for films of 200 Å or more every 2 % within 10 %
+of each guess. `layer_count` fits every candidate from its starts and keeps the lowest BIC: the
+fit's own with the `poisson` or `chi2` loss, the Gaussian BIC of the residuals with `log` or `raw`.
+
+```python
+from reflectofit.search import layer_count, thickness_starts
+
+starts = thickness_starts([kiessig_estimate])
+choice = layer_count(
+    {"film": [film_model(d) for d in starts], "film/cap": [capped_model(d) for d in starts]},
+    curve,
+    loss="poisson",
+    counts_scale=1e8,
+)
+print(choice.best, choice.margin(), choice.result.values)
+```
+
+`film_model` and `capped_model` are your own functions that return a `Model` for a start
+thickness. `margin()` is how much lower the chosen BIC is than the next one: under 2 the data
+hardly prefer it, over 10 strongly.
