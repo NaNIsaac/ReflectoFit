@@ -40,9 +40,9 @@ def two_layers(d: float, sld: float = 45.0, cap: float = 30.0) -> Model:
     )
 
 
-def poisson(model: Model, seed: int = 3) -> Curve:
-    r = model.curves(Q, model.start())[0]
-    return Curve(Q, np.random.default_rng(seed).poisson(S * r).astype(float))
+def poisson(model: Model, seed: int = 3, q=Q) -> Curve:
+    r = model.curves(q, model.start())[0]
+    return Curve(q, np.random.default_rng(seed).poisson(S * r).astype(float))
 
 
 def test_thickness_starts_halve_and_double_each_guess_add_the_grid_and_close_in_on_thick_films():
@@ -52,6 +52,11 @@ def test_thickness_starts_halve_and_double_each_guess_add_the_grid_and_close_in_
     assert 117.6 not in ds  # not for a thin film
     assert ds == sorted(ds) and all(10 <= d <= 1500 for d in ds)
     assert thickness_starts([], grid=()) == []
+    # with q_span the step is pi / (guess q_span) when below 2 %: 700 Å over 0.55 1/Å, 0.82 %
+    fine = thickness_starts([700.0], grid=(), q_span=0.55)
+    dense = [d for d in fine if 630 <= d <= 770]
+    assert len(dense) == 2 * int(0.10 / (math.pi / (700 * 0.55))) + 1
+    assert thickness_starts([700.0], grid=(), q_span=0.05) == thickness_starts([700.0], grid=())
 
 
 def test_the_lowest_objective_wins_over_a_start_a_fringe_order_away():
@@ -100,3 +105,23 @@ def test_with_the_log_loss_the_gaussian_bic_compares_the_candidates():
 def test_nothing_fitted_chooses_nothing():
     got = layer_count({"1": []}, poisson(one_layer(240.0)), loss="poisson", counts_scale=S)
     assert got.best is None and got.result is None and got.bic == {}
+
+
+def test_a_thick_film_needs_starts_closer_than_two_percent_and_q_span_gives_them():
+    # 1400 Å over q 0.007-0.557: one fringe order is 2 pi / (1400 x 0.55) = 0.8 %. With the log
+    # loss a start 1 % off ends an order away; the poisson loss has a wider basin.
+    q = tth_to_q(np.linspace(0.1, 7.83, 500))
+    span = float(q.max() - q.min())
+    data = poisson(one_layer(1400.0), q=q)
+    curve = Curve(data.q, np.maximum(data.y, 1) / S)
+    guess = 1414.0  # 1 % off: the nearest 2 % start is the guess itself
+    coarse = thickness_starts([guess], grid=())
+    fine = thickness_starts([guess], grid=(), q_span=span)
+    assert len(fine) > len(coarse) and min(abs(d - 1400.0) for d in fine) < 3.0
+    got = {}
+    for name, ds in (("coarse", coarse), ("fine", fine)):
+        near = [d for d in ds if abs(d / guess - 1) <= 0.025]  # starts further off end further off
+        best = best_of([one_layer(d) for d in near], curve, loss="log").best
+        got[name] = best.values["film.thickness"]
+    assert abs(got["fine"] - 1400.0) < 1.0, got
+    assert abs(got["coarse"] - 1400.0) > 5.0, got
