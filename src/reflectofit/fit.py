@@ -70,9 +70,11 @@ def _setup(model: Model, curve: Curve, loss: str, counts_scale: float | None, ma
 
 
 # Singular values of the column-normalised Jacobian below this fraction of the largest count as no
-# constraint: 1e-6 is 1e-12 in the normal matrix, far above round-off and finite-difference noise
-# (about 1e-8 relative) yet far below any combination a fit should report an error for.
-RCOND = 1e-6
+# constraint (1e-8 in the normal matrix). Two exactly degenerate parameters fitted to different values
+# get different finite-difference steps, which left their pair at 1e-7 on one platform and above 1e-6
+# on another; 1e-4 clears that. A pair correlated at 0.98 (a film's SLD against the 2θ offset) sits
+# near 0.14, so a real but strong correlation keeps its large errors.
+RCOND = 1e-4
 # A parameter whose unit vector has more than this weight in those weak directions is degenerate.
 DEGENERATE_WEIGHT = 1e-3
 

@@ -81,7 +81,7 @@ ended on a bound is held there: it is listed in `res.at_bound` with no error (Na
 others are those of a fit with it fixed at that value. Parameters the data do not separate (two that
 trade against each other exactly, or one with no effect on the curve) are listed in `res.degenerate`
 with no error; a parameter independent of them keeps its error. The cut is a singular value of the
-column-normalised Jacobian under `fit.RCOND` (1e-6) of the largest. No pseudo-inverse is used, so an
+column-normalised Jacobian under `fit.RCOND` (1e-4) of the largest. No pseudo-inverse is used, so an
 unconstrained direction never shows as a small error.
 
 ### Many starts and the number of layers

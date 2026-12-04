@@ -199,7 +199,7 @@ def test_parameters_the_data_cannot_separate_are_named_and_get_no_error():
     model = Model(stack, TRUTH.instrument, free)
     counts = np.random.default_rng(3).poisson(S * model.curves(Q, model.start())[0]).astype(float)
     res = lsq(model, Curve(Q, counts), loss="poisson", counts_scale=S)
-    assert res.degenerate == ["a.thickness", "b.thickness"] and res.at_bound == []
+    assert res.degenerate == ["a.thickness", "b.thickness"] and res.at_bound == [], res.errors
     assert np.isnan(res.errors["a.thickness"]) and np.isnan(res.errors["b.thickness"])
     for k in ("a.roughness", "i0", "log10_background"):
         assert 0 < res.errors[k] < np.inf, k
