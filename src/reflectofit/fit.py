@@ -119,6 +119,30 @@ def trust_bounds(model: Model, margin: float) -> tuple[NDArray, NDArray]:
     )
 
 
+def _jacobian(resid, theta: NDArray, lo: NDArray, hi: NDArray, step: NDArray) -> NDArray:
+    """Finite-difference Jacobian (N, P) of `resid` at theta, as one batched call of 2P rows.
+
+    Central, with h = min(step, room to either bound), where both sides have at least step * 1e-3
+    of room. Otherwise one-sided into the interior with h = min(step, the larger room): a probe
+    outside the bounds may be unphysical, e.g. a gain medium below a zero `isld` bound (#18)."""
+    p = theta.size
+    room_up, room_dn = hi - theta, theta - lo
+    central = np.minimum(room_up, room_dn) >= step * 1e-3
+    h = np.where(
+        central,
+        np.minimum(step, np.minimum(room_up, room_dn)),
+        np.minimum(step, np.maximum(room_up, room_dn)),
+    )
+    up = central | (room_up >= room_dn)
+    down = central | ~up
+    rows = np.repeat(theta[None], 2 * p, axis=0)
+    idx = np.arange(p)
+    rows[idx, idx] += np.where(up, h, 0.0)
+    rows[p + idx, idx] -= np.where(down, h, 0.0)
+    r = resid(rows)
+    return ((r[:p] - r[p:]) / np.where(central, 2 * h, h)[:, None]).T
+
+
 def lsq(
     model: Model,
     curve: Curve,
@@ -128,8 +152,8 @@ def lsq(
     max_nfev: int = 200,
     mask=None,
 ) -> FitResult:
-    """Trust-region reflective least squares (scipy) on the residuals of `loss`, with a central
-    finite-difference Jacobian computed as one batched forward call."""
+    """Trust-region reflective least squares (scipy) on the residuals of `loss`, with a
+    finite-difference Jacobian (`_jacobian`) computed as one batched forward call."""
     if not model.free:
         raise ValueError("the model has no free parameters")
     q, resid = _setup(model, curve, loss, counts_scale, mask)
@@ -141,14 +165,7 @@ def lsq(
         return resid(theta)[0]
 
     def jac(theta):
-        p = theta.size
-        rows = np.repeat(theta[None], 2 * p, axis=0)
-        h = np.minimum(step, np.minimum(theta - lo, hi - theta).clip(step * 1e-3))
-        idx = np.arange(p)
-        rows[idx, idx] += h
-        rows[p + idx, idx] -= h
-        r = resid(rows)
-        return ((r[:p] - r[p:]) / (2 * h[:, None])).T
+        return _jacobian(resid, theta, lo, hi, step)
 
     res = least_squares(
         fun, x0, jac=jac, bounds=(lo, hi), method="trf", x_scale="jac", max_nfev=max_nfev
